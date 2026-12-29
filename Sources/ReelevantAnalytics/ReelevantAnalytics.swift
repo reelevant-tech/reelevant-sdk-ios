@@ -120,6 +120,8 @@ public class ReelevantAnalytics: NSObject {
     private static let UserIdConfigurationKey = "user-id"
     private static let TemporaryUserIdConfigurationKey = "tmp-id"
     private static let FailQueueConfigurationKey = "fail-queue"
+    private static let FailQueueLimit = 100
+    private static let FailQueueLock = NSLock()
     
     @objc
     public static func clearStorage () {
@@ -256,13 +258,7 @@ public class ReelevantAnalytics: NSObject {
             
             // Empty fail queue every 15s
             Timer.scheduledTimer(withTimeInterval: self.configuration.retry, repeats: true) { (timer) in
-                var queue = self.getFailQueue()
-                if queue.count > 0 {
-                    // Remove element from queue
-                    let data = queue.removeFirst()
-                    let defaults = UserDefaults.standard
-                    defaults.set(queue, forKey: ReelevantAnalytics.FailQueueConfigurationKey)
-
+                if let data = self.popFailQueue() {
                     // We don't send the event if he is older than 15min
                     let decoder = JSONDecoder()
                     do {
@@ -399,12 +395,36 @@ public class ReelevantAnalytics: NSObject {
         }
         
         /**
+            Remove the oldest element from the fail queue and save it on the local device
+         */
+        private func popFailQueue () -> Data? {
+            ReelevantAnalytics.FailQueueLock.lock()
+            defer { ReelevantAnalytics.FailQueueLock.unlock() }
+
+            let defaults = UserDefaults.standard
+            var currentQueue = self.getFailQueue()
+            guard currentQueue.count > 0 else {
+                return nil
+            }
+
+            let data = currentQueue.removeFirst()
+            defaults.set(currentQueue, forKey: ReelevantAnalytics.FailQueueConfigurationKey)
+            return data
+        }
+
+        /**
             Add element to the current fail queue and save it on the local device
          */
-        private func pushToFailQueue (data: Data) {
+        func pushToFailQueue (data: Data) {
+            ReelevantAnalytics.FailQueueLock.lock()
+            defer { ReelevantAnalytics.FailQueueLock.unlock() }
+
             let defaults = UserDefaults.standard
             var currentQueue = self.getFailQueue()
             currentQueue.append(data)
+            if currentQueue.count > ReelevantAnalytics.FailQueueLimit {
+                currentQueue.removeFirst(currentQueue.count - ReelevantAnalytics.FailQueueLimit)
+            }
             defaults.set(currentQueue, forKey: ReelevantAnalytics.FailQueueConfigurationKey)
         }
 

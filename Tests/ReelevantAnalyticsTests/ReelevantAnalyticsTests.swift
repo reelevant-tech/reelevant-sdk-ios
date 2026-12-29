@@ -12,7 +12,7 @@ import Swifter
 final class ReelevantAnalyticsTests: XCTestCase {
 
     override func setUpWithError() throws {
-        // noop
+        ReelevantAnalytics.clearStorage()
     }
 
     override func tearDownWithError() throws {
@@ -90,6 +90,34 @@ final class ReelevantAnalyticsTests: XCTestCase {
         server.stop()
     }
     
+    func testFailQueueIsCappedAndDropsOldestEvents() throws {
+        let config = ReelevantAnalytics.Configuration(companyId: "foo", datasourceId: "bar")
+        let sdk = ReelevantAnalytics.SDK(configuration: config)
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        for index in 0..<150 {
+            let event = ReelevantAnalytics.BuiltEvent(
+                key: "foo",
+                name: "page_view",
+                url: "unknown",
+                tmpId: "tmp-id",
+                clientId: nil,
+                data: [:],
+                eventId: "event-\(index)"
+            )
+            sdk.pushToFailQueue(data: try encoder.encode(event))
+        }
+
+        let queue = UserDefaults.standard.array(forKey: "fail-queue") as? [Data]
+        XCTAssertEqual(queue?.count, 100)
+
+        let firstEvent = try decoder.decode(ReelevantAnalytics.BuiltEvent.self, from: queue![0])
+        let lastEvent = try decoder.decode(ReelevantAnalytics.BuiltEvent.self, from: queue![99])
+        XCTAssertEqual(firstEvent.eventId, "event-50")
+        XCTAssertEqual(lastEvent.eventId, "event-149")
+    }
+
     func testRetry() throws {
         // Init the SDK
         let config = ReelevantAnalytics.Configuration(companyId: "foo", datasourceId: "bar")
