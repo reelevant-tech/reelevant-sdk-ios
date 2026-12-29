@@ -118,6 +118,42 @@ final class ReelevantAnalyticsTests: XCTestCase {
         XCTAssertEqual(lastEvent.eventId, "event-149")
     }
 
+    func testFailQueueCapDropsOldestRetriedEventBeforeNewerEvents() throws {
+        func makeEventData(eventId: String, timestamp: Int64) throws -> Data {
+            let object: [String: Any] = [
+                "key": "foo",
+                "name": "page_view",
+                "url": "unknown",
+                "tmpId": "tmp-id",
+                "data": [String: String](),
+                "eventId": eventId,
+                "v": 1,
+                "timestamp": timestamp
+            ]
+            return try JSONSerialization.data(withJSONObject: object)
+        }
+
+        let config = ReelevantAnalytics.Configuration(companyId: "foo", datasourceId: "bar")
+        let sdk = ReelevantAnalytics.SDK(configuration: config)
+        var seededQueue: [Data] = []
+        for index in 0..<99 {
+            seededQueue.append(try makeEventData(eventId: "event-\(index)", timestamp: Int64(11 + index)))
+        }
+        seededQueue.append(try makeEventData(eventId: "retried-old-event", timestamp: 1))
+        UserDefaults.standard.set(seededQueue, forKey: "fail-queue")
+
+        sdk.pushToFailQueue(data: try makeEventData(eventId: "new-event", timestamp: 200))
+
+        let queue = UserDefaults.standard.array(forKey: "fail-queue") as? [Data]
+        XCTAssertEqual(queue?.count, 100)
+        let eventIds = try queue!.map { data in
+            try JSONDecoder().decode(ReelevantAnalytics.BuiltEvent.self, from: data).eventId
+        }
+        XCTAssertFalse(eventIds.contains("retried-old-event"))
+        XCTAssertTrue(eventIds.contains("event-0"))
+        XCTAssertTrue(eventIds.contains("new-event"))
+    }
+
     func testRetry() throws {
         // Init the SDK
         let config = ReelevantAnalytics.Configuration(companyId: "foo", datasourceId: "bar")

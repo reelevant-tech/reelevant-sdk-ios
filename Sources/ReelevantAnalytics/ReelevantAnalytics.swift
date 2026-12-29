@@ -413,6 +413,34 @@ public class ReelevantAnalytics: NSObject {
         }
 
         /**
+            Drop the oldest events when the queue exceeds its cap, keeping the queue's current order otherwise
+         */
+        private func capFailQueue (queue: Array<Data>) -> Array<Data> {
+            guard queue.count > ReelevantAnalytics.FailQueueLimit else {
+                return queue
+            }
+
+            let decoder = JSONDecoder()
+            let timestamps = queue.map { data -> Int64 in
+                return (try? decoder.decode(ReelevantAnalytics.BuiltEvent.self, from: data))?.timestamp ?? Int64.min
+            }
+            let dropCount = queue.count - ReelevantAnalytics.FailQueueLimit
+            let indexesToDrop = Set<Int>(timestamps.enumerated().sorted { left, right in
+                if left.element == right.element {
+                    return left.offset < right.offset
+                }
+                return left.element < right.element
+            }.prefix(dropCount).map { $0.offset })
+
+            return queue.enumerated().compactMap { indexed -> Data? in
+                if indexesToDrop.contains(indexed.offset) {
+                    return nil
+                }
+                return indexed.element
+            }
+        }
+
+        /**
             Add element to the current fail queue and save it on the local device
          */
         func pushToFailQueue (data: Data) {
@@ -422,9 +450,7 @@ public class ReelevantAnalytics: NSObject {
             let defaults = UserDefaults.standard
             var currentQueue = self.getFailQueue()
             currentQueue.append(data)
-            if currentQueue.count > ReelevantAnalytics.FailQueueLimit {
-                currentQueue.removeFirst(currentQueue.count - ReelevantAnalytics.FailQueueLimit)
-            }
+            currentQueue = self.capFailQueue(queue: currentQueue)
             defaults.set(currentQueue, forKey: ReelevantAnalytics.FailQueueConfigurationKey)
         }
 
